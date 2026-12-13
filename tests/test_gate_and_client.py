@@ -110,3 +110,26 @@ def test_meko_mcp_backend_parses_context_search_dict_shape(tmp_path: Path) -> No
     res = search_verified(tmp_path, "auth", client, include_stale=False)
     assert res.filtered_stale_count == 1
     assert [h.capsule.id for h in res.hits] == ["live-auth"]
+
+
+def test_meko_mcp_trace_artifact_kb_and_promote(tmp_path: Path) -> None:
+    calls: list[tuple[str, dict]] = []
+    client = MekoMcpBackend(MekoConfig(datapack_id="dp-uuid", conversation_id="conv-1", api_key="tok"))
+    client.call_tool = lambda name, args: calls.append((name, args)) or {"ok": True}  # type: ignore[method-assign]
+
+    kb = tmp_path / "ADR.md"
+    kb.write_text("# ADR\n", encoding="utf-8")
+
+    client.upload_knowledge_file(kb)
+    client.promote_memories(["m1"])
+    client.log_decision_trace(input_text="gate", output_text="ALLOW", reasoning="all current")
+    client.put_artifact("receipt.json", '{"decision":"ALLOW"}')
+
+    assert [c[0] for c in calls] == [
+        "knowledgebase_upload_file",
+        "memory_promote",
+        "conversation_add_message",
+        "artifact_put",
+    ]
+    assert calls[0][1]["path"] == str(kb.resolve())
+    assert calls[3][1]["filename"] == "receipt.json"

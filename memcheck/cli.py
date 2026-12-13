@@ -46,6 +46,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     gate_p.add_argument("--staged", action="store_true", help="Check staged changes only")
     gate_p.add_argument("--cite", action="append", default=[], help="Cited capsule ID(s)")
+    gate_p.add_argument("--meko-datapack", default="", help="Log receipt & trace to live Meko datapack UUID")
     gate_p.add_argument("--json", action="store_true", help="Output JSON receipt")
 
     serve_p = sub.add_parser("serve", help="Start the live demo web UI")
@@ -100,6 +101,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sync_p = sub.add_parser("sync", help="Push capsules.json into a live Meko datapack")
     sync_p.add_argument("--store", type=Path, default=Path("capsules.json"))
     sync_p.add_argument("--meko-datapack", required=True, help="Target Meko datapack UUID")
+    sync_p.add_argument("--kb", action="append", default=[], type=Path, help="Optional KB doc(s) to upload")
 
     sup_p = sub.add_parser("supersede", help="Deprecate a stale capsule and add its replacement")
     sup_p.add_argument("repo", type=Path, help="Path to target git repository")
@@ -161,10 +163,23 @@ def _cmd_gate(
     staged: bool,
     cited_ids: list[str],
     as_json: bool,
+    meko_datapack: str = "",
 ) -> int:
     store = CapsuleStore.load(store_path)
     diff = extract_git_diff(repo, staged=staged)
     receipt = evaluate_gate(repo, store.capsules, diff, cited_ids=cited_ids)
+
+    if meko_datapack:
+        backend = MekoMcpBackend(MekoConfig(datapack_id=meko_datapack))
+        receipt_json = json.dumps(receipt.to_dict(), indent=2)
+        backend.log_decision_trace(
+            input_text=f"memcheck gate on {len(diff.changed_files)} changed file(s)",
+            output_text=f"Decision: {receipt.decision}",
+            plan="Verify cited and relevant capsules against live repository state.",
+            reasoning="; ".join(receipt.blocked_reasons or receipt.stale_warnings or ["All checked rules current."]),
+            metadata={"memcheck_receipt": receipt.to_dict()},
+        )
+        backend.put_artifact(f"receipt-{receipt.commit_sha[:8]}.json", receipt_json)
 
     if as_json:
         print(json.dumps(receipt.to_dict(), indent=2))
@@ -183,7 +198,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "audit":
         return _cmd_audit(args.repo, args.store, args.json)
     if args.command == "gate":
-        return _cmd_gate(args.repo, args.store, args.staged, args.cite, args.json)
+        return _cmd_gate(
+            args.repo,
+            args.store,
+            args.staged,
+            args.cite,
+            args.json,
+            meko_datapack=args.meko_datapack,
+        )
     if args.command == "serve":
         server = create_server(
             args.repo,
@@ -315,7 +337,12 @@ def main(argv: list[str] | None = None) -> int:
         backend = MekoMcpBackend(MekoConfig(datapack_id=args.meko_datapack))
         for cap in store.capsules:
             backend.add_capsule(cap)
-        print(f"Synced {len(store.capsules)} capsule(s) to Meko datapack {args.meko_datapack}")
+        for kb_path in args.kb:
+            backend.upload_knowledge_file(kb_path)
+        print(
+            f"Synced {len(store.capsules)} capsule(s) and {len(args.kb)} KB file(s) "
+            f"to Meko datapack {args.meko_datapack}"
+        )
         return 0
     if args.command == "supersede":
         from memcheck.models import Assertion

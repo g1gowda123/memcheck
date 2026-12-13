@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import subprocess
@@ -194,6 +195,61 @@ class MekoMcpBackend:
                 "datapack_id": self.config.datapack_id,
                 "text": capsule.claim,
                 "metadata": {"memcheck_capsule": capsule.to_dict()},
+            },
+        )
+
+    def promote_memories(self, memory_ids: list[str]) -> dict[str, Any]:
+        """Promote verified memories into shared team knowledge."""
+        return self.call_tool(
+            "memory_promote",
+            {"datapack_id": self.config.datapack_id, "memory_ids": memory_ids},
+        )
+
+    def upload_knowledge_file(self, file_path: Path) -> dict[str, Any]:
+        """Upload a local ADR/style guide into Meko's knowledge base."""
+        return self.call_tool(
+            "knowledgebase_upload_file",
+            {"datapack_id": self.config.datapack_id, "path": str(file_path.resolve())},
+        )
+
+    def log_decision_trace(
+        self,
+        *,
+        input_text: str,
+        output_text: str,
+        plan: str = "",
+        reasoning: str = "",
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Record a decision receipt/reasoning trace in Meko's conversation log."""
+        return self.call_tool(
+            "conversation_add_message",
+            {
+                "datapack_id": self.config.datapack_id,
+                "input": input_text,
+                "output": output_text,
+                "plan": plan,
+                "reasoning": reasoning,
+                "metadata": metadata or {},
+            },
+        )
+
+    def put_artifact(
+        self,
+        filename: str,
+        content: str,
+        *,
+        content_type: str = "application/json",
+    ) -> dict[str, Any]:
+        """Store a JSON/Markdown receipt or benchmark report as a Meko artifact."""
+        encoded = base64.b64encode(content.encode("utf-8")).decode("ascii")
+        return self.call_tool(
+            "artifact_put",
+            {
+                "datapack_id": self.config.datapack_id,
+                "filename": filename,
+                "content_type": content_type,
+                "content_base64": encoded,
             },
         )
 
