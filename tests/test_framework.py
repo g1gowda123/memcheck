@@ -78,24 +78,30 @@ def test_extract_git_scenarios_and_benchmark(tmp_path: Path) -> None:
     _git(tmp_path, "config", "user.name", "Test")
 
     (tmp_path / "legacy.py").write_text("def old_entry(): pass\n", encoding="utf-8")
-    (tmp_path / "core.py").write_text("def legacy_fn(): pass\n", encoding="utf-8")
+    (tmp_path / "core.py").write_text("def handle_request_v1(): pass\n", encoding="utf-8")
+    (tmp_path / "utils.py").write_text("def helper_a(): pass\n", encoding="utf-8")
     _git(tmp_path, "add", ".")
     _git(tmp_path, "commit", "-m", "initial")
 
-    # Commit 2: delete legacy.py and replace legacy_fn -> modern_fn in core.py
+    # Commit 2: rename utils.py -> helpers.py, delete legacy.py, rename handle_request_v1 -> handle_request_v2
     (tmp_path / "legacy.py").unlink()
-    (tmp_path / "core.py").write_text("def modern_fn(): pass\n", encoding="utf-8")
+    (tmp_path / "core.py").write_text("def handle_request_v2(): pass\n", encoding="utf-8")
+    _git(tmp_path, "mv", "utils.py", "helpers.py")
     _git(tmp_path, "add", "-A")
-    _git(tmp_path, "commit", "-m", "refactor legacy")
+    _git(tmp_path, "commit", "-m", "refactor legacy, rename utils, bump handler")
 
     extracted = extract_git_scenarios(tmp_path)
-    assert len(extracted) == 2
+    assert len(extracted) == 3
+    ids = [s["id"] for s in extracted]
+    assert any("-rename-" in i for i in ids)
+    assert any("-deleted-" in i for i in ids)
+    assert any("-symbol-" in i for i in ids)
 
     sc_path = tmp_path / "scenarios.json"
     sc_path.write_text(json.dumps({"scenarios": extracted}), encoding="utf-8")
     report = run_benchmark(tmp_path, load_scenarios(sc_path))
     arms = {a["arm"]: a for a in report["arms"]}
-    assert arms["C_meko_prose"]["compliance_rate"] == 0.0
+    assert arms["C_prose"]["compliance_rate"] == 0.0
     assert arms["D_memcheck"]["compliance_rate"] == 1.0
 
 

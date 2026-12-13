@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 import urllib.error
 import urllib.request
@@ -14,6 +13,7 @@ from typing import Any, Protocol
 
 from memcheck.models import CapsuleStore, MemoryCapsule, VerdictStatus, VerificationResult
 from memcheck.oracle import RepoOracle
+from memcheck.retrieval import rank_capsules
 
 
 @dataclass(frozen=True)
@@ -109,18 +109,7 @@ class LocalCapsuleBackend:
         return {"status": "ok", "id": capsule.id}
 
     def search_capsules(self, query: str, limit: int = 5) -> dict[str, Any]:
-        q_tokens = {t for t in re.findall(r"[a-z0-9_]+", query.lower()) if len(t) > 1}
-        scored: list[tuple[float, MemoryCapsule]] = []
-        for cap in self.store.capsules:
-            c_tokens = set(re.findall(r"[a-z0-9_]+", cap.claim.lower()))
-            if cap.assertion is not None:
-                c_tokens.update(re.findall(r"[a-z0-9_]+", cap.assertion.target.lower()))
-            overlap = len(q_tokens & c_tokens)
-            score = overlap / max(len(q_tokens), 1) if q_tokens else 0.0
-            if overlap > 0:
-                scored.append((round(score, 4), cap))
-        scored.sort(key=lambda item: item[0], reverse=True)
-        top = scored[:limit]
+        top = rank_capsules(query, self.store.capsules, limit=limit)
         if not top:
             quality = "empty"
             hint = "No matching memories found; do not assume absence of repo conventions."

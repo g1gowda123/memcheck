@@ -1,15 +1,21 @@
-"""Tests for SQLiteRegistry and 4-arm paired benchmark + exact McNemar."""
+"""Tests for SQLiteRegistry, retrieval, oracle eval, bootstrap CI, and 4-arm benchmark."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
-from memcheck.bench import exact_mcnemar_p, load_scenarios, run_benchmark
+from memcheck.bench import (
+    bootstrap_paired_delta_ci,
+    exact_mcnemar_p,
+    load_scenarios,
+    run_benchmark,
+)
 from memcheck.cli import main as cli_main
 from memcheck.gate import DecisionReceipt
 from memcheck.models import Assertion, MemoryCapsule, Provenance, VerdictStatus, VerificationResult
 from memcheck.registry import SQLiteRegistry
+from memcheck.retrieval import overlap_score, rank_capsules
 
 
 def test_sqlite_registry_roundtrip(tmp_path: Path) -> None:
@@ -48,7 +54,28 @@ def test_sqlite_registry_roundtrip(tmp_path: Path) -> None:
         reg.close()
 
 
-def test_mcnemar_and_four_arm_benchmark(tmp_path: Path, capsys) -> None:
+def test_retrieval_ranking_and_bootstrap_ci() -> None:
+    c1 = MemoryCapsule(
+        id="c1",
+        claim="Use JwtAuth in auth.py",
+        provenance=Provenance("sha", "a", "2026-12-13T00:00:00Z"),
+        assertion=Assertion("symbol_exists", "auth.py", {"symbol": "JwtAuth"}),
+    )
+    c2 = MemoryCapsule(
+        id="c2",
+        claim="Use Router in routes.py",
+        provenance=Provenance("sha", "a", "2026-12-13T00:00:00Z"),
+        assertion=Assertion("symbol_exists", "routes.py", {"symbol": "Router"}),
+    )
+    assert overlap_score("JwtAuth auth.py", c1) > overlap_score("JwtAuth auth.py", c2)
+    ranked = rank_capsules("JwtAuth auth.py", [c2, c1], limit=1)
+    assert [c.id for _, c in ranked] == ["c1"]
+
+    lo, hi = bootstrap_paired_delta_ci([False] * 6, [True] * 6)
+    assert lo == 1.0 and hi == 1.0
+
+
+def test_mcnemar_and_four_arm_benchmark_with_real_retrieval(tmp_path: Path, capsys) -> None:
     # Exact McNemar: 6 discordant pairs all favoring Arm D -> 2 * (1/64) = 0.03125
     p = exact_mcnemar_p([False] * 6, [True] * 6)
     assert abs(p - 0.03125) < 1e-6
@@ -58,7 +85,7 @@ def test_mcnemar_and_four_arm_benchmark(tmp_path: Path, capsys) -> None:
         "scenarios": [
             {
                 "id": f"s{i}",
-                "query": "which function",
+                "query": "old_fn usage in mod.py",
                 "expected_valid_ids": ["live"],
                 "expected_stale_ids": ["dead"],
                 "capsules": [
@@ -70,9 +97,10 @@ def test_mcnemar_and_four_arm_benchmark(tmp_path: Path, capsys) -> None:
                     },
                     {
                         "id": "live",
-                        "claim": "Use current_fn in mod.py",
+                        "claim": "current_fn replaces old_fn in mod.py",
                         "provenance": {"commit_sha": "abc", "author": "a", "as_of": "2026-12-13T00:00:00Z"},
                         "assertion": {"type": "symbol_exists", "target": "mod.py", "params": {"symbol": "current_fn"}},
+                        "supersedes": "dead",
                     },
                 ],
             }
@@ -84,12 +112,25 @@ def test_mcnemar_and_four_arm_benchmark(tmp_path: Path, capsys) -> None:
 
     scenarios = load_scenarios(sc_path)
     report = run_benchmark(tmp_path, scenarios)
+    assert report["oracle"] == {
+        "tp": 6,
+        "fp": 0,
+        "fn": 0,
+        "tn": 6,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+    }
     arms = {a["arm"]: a for a in report["arms"]}
-    assert arms["C_meko_prose"]["compliance_rate"] == 0.0
-    assert arms["C_meko_prose"]["contamination_at_5"] == 0.5
+    assert arms["A_none"]["compliance_rate"] == 0.0
+    assert arms["B_static"]["compliance_rate"] == 0.0
+    assert arms["B_static"]["contamination_at_5"] == 0.5
+    assert arms["C_prose"]["compliance_rate"] == 0.0
+    assert arms["C_prose"]["contamination_at_5"] == 0.5
     assert arms["D_memcheck"]["compliance_rate"] == 1.0
     assert arms["D_memcheck"]["contamination_at_5"] == 0.0
     assert abs(report["mcnemar_p_c_vs_d"] - 0.03125) < 1e-6
+    assert report["paired_delta_ci"] == [1.0, 1.0]
 
     code = cli_main(["bench", str(tmp_path), "--scenarios", str(sc_path), "--json"])
     assert code == 0

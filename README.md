@@ -46,6 +46,23 @@ python3 -m memcheck.cli gate . --store capsules.json
 
 ---
 
+## Measured Retrieval + Oracle Benchmark (30 Real `chronicle-spore` Git Scenarios)
+
+Run via `memcheck extract-scenarios` + `memcheck bench --markdown` (paired, 6-capsule pools, `k=5`, `3x` bounded over-fetch):
+
+- **Oracle vs Git Truth:** `P=1.0000 · R=1.0000 · F1=1.0000` (`tp=30, fp=0, fn=0, tn=150`)
+
+| Arm | Compliance | Compliant/Total | Contamination@5 | Avg Items | Avg Tokens |
+|---|---:|---:|---:|---:|---:|
+| `A_none` | 0.00% | 0/30 | 0.00% | 0.00 | 0.0 |
+| `B_static` | 0.00% | 0/30 | 16.67% | 6.00 | 143.7 |
+| `C_prose` | 0.00% | 0/30 | 20.00% | 5.00 | 122.0 |
+| `D_memcheck` | 100.00% | 30/30 | 0.00% | 5.00 | 119.2 |
+
+- **Exact McNemar `p` (`C` vs `D`):** `< 1e-6` (`30/30` discordant pairs favoring `D`) · **Paired Delta 95% CI:** `[+1.0000, +1.0000]`
+
+---
+
 ## Sequential ADLC Handoff
 
 Only one coding agent works on the repository at a time, sharing one Meko datapack across sessions:

@@ -173,21 +173,41 @@ def main(argv: list[str] | None = None) -> int:
         if args.json:
             print(json.dumps(report, indent=2))
         elif args.markdown:
-            print("| Arm | Compliance | Compliant/Total | Contamination@5 |")
-            print("|---|---:|---:|---:|")
+            ora = report["oracle"]
+            print(
+                f"**Oracle vs Git Truth:** P={ora['precision']:.4f} · R={ora['recall']:.4f} · "
+                f"F1={ora['f1']:.4f} (tp={ora['tp']}, fp={ora['fp']}, fn={ora['fn']}, tn={ora['tn']})\n"
+            )
+            print("| Arm | Compliance | Compliant/Total | Contamination@5 | Avg Items | Avg Tokens |")
+            print("|---|---:|---:|---:|---:|---:|")
             for arm in report["arms"]:
                 print(
                     f"| `{arm['arm']}` | {arm['compliance_rate']:.2%} | "
-                    f"{arm['compliant']}/{arm['total']} | {arm['contamination_at_5']:.2%} |"
+                    f"{arm['compliant']}/{arm['total']} | {arm['contamination_at_5']:.2%} | "
+                    f"{arm['context_items_avg']:.2f} | {arm['context_tokens_avg']:.1f} |"
                 )
-            print(f"\nExact McNemar p (C vs D): `{report['mcnemar_p_c_vs_d']}`")
+            ci = report["paired_delta_ci"]
+            print(
+                f"\nExact McNemar p (C vs D): `{report['mcnemar_p_c_vs_d']}` · "
+                f"Paired Delta 95% CI (D - C): `[{ci[0]:+.4f}, {ci[1]:+.4f}]`"
+            )
         else:
+            ora = report["oracle"]
+            print(
+                f"Oracle: P={ora['precision']:.4f} R={ora['recall']:.4f} F1={ora['f1']:.4f} "
+                f"(tp={ora['tp']} fp={ora['fp']} fn={ora['fn']} tn={ora['tn']})"
+            )
             for arm in report["arms"]:
                 print(
                     f"{arm['arm']:14s} | compliance={arm['compliance_rate']:.2%} "
-                    f"({arm['compliant']}/{arm['total']}) | Contamination@5={arm['contamination_at_5']:.2%}"
+                    f"({arm['compliant']}/{arm['total']}) | Contamination@5={arm['contamination_at_5']:.2%} "
+                    f"| items={arm['context_items_avg']:.2f} tokens={arm['context_tokens_avg']:.1f}"
                 )
-            print(f"Exact McNemar p (C vs D): {report['mcnemar_p_c_vs_d']}")
+            ci = report["paired_delta_ci"]
+            print(
+                f"Exact McNemar p (C vs D): {report['mcnemar_p_c_vs_d']} | "
+                f"95% CI (D-C): [{ci[0]:+.4f}, {ci[1]:+.4f}]"
+            )
         return 0
     if args.command == "extract-scenarios":
         count = write_scenarios_file(

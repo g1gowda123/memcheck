@@ -12,7 +12,8 @@ Minimal, high-signal instructions for coding agents (**OpenCode**, **Antigravity
 - `memcheck/models.py` — `MemoryCapsule`, `Provenance`, `Assertion`, `VerdictStatus`, `CapsuleStore`
 - `memcheck/oracle.py` — `RepoOracle` (deterministic act-time checks: `path_exists`, `path_absent`, `symbol_exists`, `regex_present`, `regex_absent`, `version_gte`)
 - `memcheck/gate.py` — `extract_git_diff()`, `evaluate_gate()`, `DecisionReceipt`
-- `memcheck/meko_client.py` — `MekoRestBackend`, `LocalCapsuleBackend`, `search_verified()`
+- `memcheck/meko_client.py` — `MekoMcpBackend`, `LocalCapsuleBackend`, `search_verified()`
+- `memcheck/retrieval.py` — shared `tokenize()`, `overlap_score()`, `rank_capsules()`
 - `memcheck/registry.py` — `SQLiteRegistry` & `PostgresRegistry` (YugabyteDB/Postgres schema for capsules + receipts)
 - `memcheck/bench.py` — 4-arm paired benchmark + exact McNemar test
 - `memcheck/server.py` — stdlib HTTP server + `memcheck/static/index.html`

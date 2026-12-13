@@ -10,15 +10,12 @@
 
 | Arm | Context / Memory | Validity Bound | Purpose |
 |---|---|---|---|
-| **A** | None | — | Lower-bound floor |
-| **B** | Static `AGENTS.md` | Write-time | Industry default |
-| **C** | Meko (prose memory only) | Write-time | Unverified shared memory |
-| **D** | Meko + MemCheck assertions | **Act-time** | Proposed system |
+| **A (`A_none`)** | Empty `[]` | — | Lower-bound floor |
+| **B (`B_static`)** | Full capsule pool (`AGENTS.md` dump) | Write-time | Industry default (`2602.11988`) |
+| **C (`C_prose`)** | Top-`k` (`k=5`) from shared overlap retriever | Write-time | Unverified shared memory |
+| **D (`D_memcheck`)** | Bounded over-fetch (`3k`), verified by `RepoOracle`, keep first `k` valid | **Act-time** | Proposed system |
 
-## Ground Truth & Statistics
-- **Mechanical Ground Truth:** 20–30 real refactor scenarios extracted from git history (e.g., renamed symbols, moved modules, retired CLI flags, bumped dependencies in `chronicle` / `chronicle-spore` and sample repos).
-- **Primary Metrics:**
-  1. **Compliance Rate:** Agent follows valid rules *and* refuses/supersedes invalidated rules.
-  2. **`Contamination@5`:** Fraction of top-5 retrieved memories that are stale at act time.
-  3. **Token Cost & Latency:** Input/output tokens and verification overhead.
-- **Statistical Tests:** Exact McNemar test on paired binary outcomes; paired deltas with bootstrap 95% confidence intervals.
+## Two-Table Reporting Design
+1. **Oracle Accuracy vs. Git Truth:** `precision`, `recall`, `F1` (`tp`, `fp`, `fn`, `tn`) measuring how accurately `RepoOracle` detects invalidated rules.
+2. **Pipeline Quality:** `Compliance Rate` (all valid rules retrieved *and* zero stale rules in context), `Contamination@5` (stale fraction of shown context), `context_items_avg`, and `context_tokens_avg`.
+3. **Pre-registered Primary Metric:** `Compliance Rate` on `D_memcheck` vs `C_prose`, tested via exact two-sided McNemar test + 2,000-resample bootstrap 95% CI on paired delta (`D - C`).
