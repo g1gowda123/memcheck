@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MemCheck — Live-Repo Grounded Agent Memory</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0d1117;
+      --panel: #161b22;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --ok: #3fb950;
+      --warn: #d29922;
+      --bad: #f85149;
+      --accent: #58a6ff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    main { max-width: 1040px; margin: 0 auto; padding: 24px 16px 64px; }
+    header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 12px; border-bottom: 1px solid var(--border); padding-bottom: 16px; margin-bottom: 24px; }
+    h1 { margin: 0; font-size: 1.5rem; }
+    .subtitle { color: var(--muted); font-size: 0.95rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-bottom: 24px; }
+    section { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 16px; }
+    h2 { margin: 0 0 12px; font-size: 1.05rem; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+    input[type="text"] {
+      flex: 1; min-width: 180px; padding: 8px 10px; border-radius: 6px;
+      border: 1px solid var(--border); background: var(--bg); color: var(--text);
+    }
+    button {
+      padding: 8px 14px; border-radius: 6px; border: 1px solid var(--border);
+      background: #21262d; color: var(--text); cursor: pointer; font-weight: 600;
+    }
+    button.primary { background: #1f6feb; border-color: #388bfd; }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 999px;
+      font-size: 0.75rem; font-weight: 700; letter-spacing: 0.03em;
+    }
+    .CURRENT, .ALLOW { background: rgba(63, 185, 80, 0.16); color: var(--ok); }
+    .STALE, .DANGLING, .CONTRADICTED, .BLOCK { background: rgba(248, 81, 73, 0.16); color: var(--bad); }
+    .UNVERIFIED { background: rgba(210, 153, 34, 0.16); color: var(--warn); }
+    .card { border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; margin-bottom: 8px; background: var(--bg); }
+    .meta { color: var(--muted); font-size: 0.82rem; margin-top: 4px; }
+    pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 10px; overflow-x: auto; font-size: 0.82rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1>MemCheck</h1>
+        <div class="subtitle">Act-time memory verification for coding agents on Meko &amp; YugabyteDB</div>
+      </div>
+      <button id="refreshBtn" type="button">Refresh Live Audit</button>
+    </header>
+
+    <section style="margin-bottom: 20px;">
+      <h2>1. Live Memory Capsules (<span id="repoPath">loading…</span>)</h2>
+      <div id="capsuleList"></div>
+    </section>
+
+    <div class="grid">
+      <section>
+        <h2>2. Verified Context Search (Arm C vs Arm D)</h2>
+        <div class="row">
+          <input id="searchQuery" type="text" placeholder="e.g. auth token service" value="auth" />
+          <label style="display:flex;align-items:center;gap:6px;font-size:0.85rem;color:var(--muted);">
+            <input id="includeStale" type="checkbox" /> Show stale (Arm C)
+          </label>
+          <button id="searchBtn" class="primary" type="button">Search</button>
+        </div>
+        <div id="searchOut"></div>
+      </section>
+
+      <section>
+        <h2>3. PR / Commit Gate Receipt</h2>
+        <div class="row">
+          <input id="citeIds" type="text" placeholder="Cited capsule IDs (comma-separated)" />
+          <button id="gateBtn" class="primary" type="button">Run Gate</button>
+        </div>
+        <div id="gateOut"></div>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    async function loadAudit() {
+      const res = await fetch('/api/audit');
+      const data = await res.json();
+      document.getElementById('repoPath').textContent = data.repo;
+      const list = document.getElementById('capsuleList');
+      list.innerHTML = '';
+      for (const item of data.capsules) {
+        const cap = item.capsule;
+        const ver = item.verification;
+        const div = document.createElement('div');
+        div.className = 'card';
+        div.innerHTML = `
+          <div><span class="badge ${ver.status}">${ver.status}</span> <strong>${cap.id}</strong> — ${cap.claim}</div>
+          <div class="meta">${ver.reason} · tier=${cap.trust_tier} · commit=${ver.commit_sha.slice(0, 8)}</div>
+        `;
+        list.appendChild(div);
+      }
+    }
+
+    async function runSearch() {
+      const query = document.getElementById('searchQuery').value;
+      const include_stale = document.getElementById('includeStale').checked;
+      const res = await fetch('/api/search', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({query, include_stale})
+      });
+      const data = await res.json();
+      document.getElementById('searchOut').innerHTML = `
+        <div class="meta" style="margin-bottom:8px;">
+          match_quality=<strong>${data.match_quality}</strong> · filtered_stale=${data.filtered_stale_count}<br/>
+          hint: ${data.agent_hint}
+        </div>
+        <pre>${JSON.stringify(data.hits, null, 2)}</pre>
+      `;
+    }
+
+    async function runGate() {
+      const raw = document.getElementById('citeIds').value.trim();
+      const cited_ids = raw ? raw.split(',').map(s => s.trim()).filter(Boolean) : [];
+      const res = await fetch('/api/gate', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({cited_ids})
+      });
+      const data = await res.json();
+      document.getElementById('gateOut').innerHTML = `
+        <div style="margin-bottom:8px;"><span class="badge ${data.decision}">${data.decision}</span></div>
+        <pre>${JSON.stringify(data, null, 2)}</pre>
+      `;
+    }
+
+    document.getElementById('refreshBtn').addEventListener('click', loadAudit);
+    document.getElementById('searchBtn').addEventListener('click', runSearch);
+    document.getElementById('gateBtn').addEventListener('click', runGate);
+    loadAudit();
+  </script>
+</body>
+</html>
