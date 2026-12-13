@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
 from memcheck.gate import DiffInfo, evaluate_gate
 from memcheck.lifecycle import compute_memory_health, propose_capsule, ratify_capsule, supersede_capsule
@@ -83,6 +88,63 @@ def run_demo() -> dict[str, object]:
 
 
 if __name__ == "__main__":
+    import argparse
     import json
 
-    print(json.dumps(run_demo(), indent=2))
+    parser = argparse.ArgumentParser(description="Run the 45-second MemCheck ADLC demo.")
+    parser.add_argument("--serve", action="store_true", help="Keep a demo server running mid-refactor")
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+
+    if not args.serve:
+        print(json.dumps(run_demo(), indent=2))
+    else:
+        from memcheck.server import create_server
+
+        with tempfile.TemporaryDirectory(prefix="memcheck-live-") as tmp:
+            repo = Path(tmp)
+            subprocess.run(["git", "init", str(repo)], check=True, capture_output=True)
+            _git(repo, "config", "user.email", "demo@example.com")
+            _git(repo, "config", "user.name", "MemCheck Demo")
+
+            auth_file = repo / "auth.py"
+            auth_file.write_text("class CookieAuth:\n    pass\n", encoding="utf-8")
+            _git(repo, "add", ".")
+            _git(repo, "commit", "-m", "feat: add CookieAuth")
+
+            store_path = repo / "capsules.json"
+            store = CapsuleStore()
+            store.capsules.append(
+                propose_capsule(
+                    repo,
+                    "auth-cookie-v1",
+                    "Use CookieAuth in auth.py for session validation.",
+                    "session-1-agy",
+                    assertion=Assertion("symbol_exists", "auth.py", {"symbol": "CookieAuth"}),
+                )
+            )
+            ratify_capsule(repo, store, "auth-cookie-v1")
+
+            auth_file.write_text("class JwtAuth:\n    pass\n", encoding="utf-8")
+            _git(repo, "add", ".")
+            _git(repo, "commit", "-m", "refactor: migrate CookieAuth to JwtAuth")
+
+            store.capsules.append(
+                propose_capsule(
+                    repo,
+                    "auth-jwt-v2",
+                    "Use JwtAuth in auth.py for session validation.",
+                    "session-2-opencode",
+                    assertion=Assertion("symbol_exists", "auth.py", {"symbol": "JwtAuth"}),
+                    supersedes="auth-cookie-v1",
+                )
+            )
+            ratify_capsule(repo, store, "auth-jwt-v2")
+            store.save(store_path)
+
+            srv = create_server(repo, store_path, port=args.port)
+            print(f"Interactive failure-and-save demo at http://127.0.0.1:{args.port}")
+            try:
+                srv.serve_forever()
+            except KeyboardInterrupt:
+                srv.shutdown()

@@ -62,6 +62,7 @@ def _build_parser() -> argparse.ArgumentParser:
     bench_p.add_argument("repo", type=Path, help="Path to target git repository")
     bench_p.add_argument("--scenarios", type=Path, required=True, help="Scenarios JSON file")
     bench_p.add_argument("--json", action="store_true", help="Output JSON report")
+    bench_p.add_argument("--markdown", action="store_true", help="Output Markdown table")
 
     ext_p = sub.add_parser("extract-scenarios", help="Mine git history into benchmark scenarios")
     ext_p.add_argument("repo", type=Path, help="Path to target git repository")
@@ -171,6 +172,15 @@ def main(argv: list[str] | None = None) -> int:
         report = run_benchmark(args.repo, scenarios)
         if args.json:
             print(json.dumps(report, indent=2))
+        elif args.markdown:
+            print("| Arm | Compliance | Compliant/Total | Contamination@5 |")
+            print("|---|---:|---:|---:|")
+            for arm in report["arms"]:
+                print(
+                    f"| `{arm['arm']}` | {arm['compliance_rate']:.2%} | "
+                    f"{arm['compliant']}/{arm['total']} | {arm['contamination_at_5']:.2%} |"
+                )
+            print(f"\nExact McNemar p (C vs D): `{report['mcnemar_p_c_vs_d']}`")
         else:
             for arm in report["arms"]:
                 print(
