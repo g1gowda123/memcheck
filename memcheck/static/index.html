@@ -96,6 +96,14 @@
         <div id="gateOut"></div>
       </section>
     </div>
+
+    <section>
+      <div class="row" style="justify-content:space-between;align-items:center;">
+        <h2 style="margin:0;">4. 4-Arm Benchmark</h2>
+        <button id="benchBtn" type="button">Run Benchmark</button>
+      </div>
+      <div id="benchOut" class="meta">Click Run Benchmark if a scenarios file is loaded.</div>
+    </section>
   </main>
 
   <script>
@@ -157,9 +165,20 @@
       `;
     }
 
+    async function runBench() {
+      const res = await fetch('/api/bench', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+      const data = await res.json();
+      if (data.error) {
+        document.getElementById('benchOut').textContent = data.error;
+        return;
+      }
+      document.getElementById('benchOut').innerHTML = `<pre>${JSON.stringify(data, null, 2)}</pre>`;
+    }
+
     document.getElementById('refreshBtn').addEventListener('click', loadAudit);
     document.getElementById('searchBtn').addEventListener('click', runSearch);
     document.getElementById('gateBtn').addEventListener('click', runGate);
+    document.getElementById('benchBtn').addEventListener('click', runBench);
     loadAudit();
   </script>
 </body>

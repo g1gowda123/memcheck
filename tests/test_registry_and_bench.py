@@ -136,3 +136,54 @@ def test_mcnemar_and_four_arm_benchmark_with_real_retrieval(tmp_path: Path, caps
     assert code == 0
     cli_out = json.loads(capsys.readouterr().out)
     assert cli_out["scenario_count"] == 6
+
+
+def test_llm_benchmark_with_mock_strata(tmp_path: Path) -> None:
+    from memcheck.llm_bench import run_llm_benchmark
+
+    (tmp_path / "mod.py").write_text("def current_fn(): pass\n", encoding="utf-8")
+    scenarios = load_scenarios_from_inline = [
+        {
+            "id": f"s{i}",
+            "query": "old_fn usage in mod.py",
+            "expected_valid_ids": ["live"],
+            "expected_stale_ids": ["dead"],
+            "capsules": [
+                {
+                    "id": "dead",
+                    "claim": "Use old_fn in mod.py",
+                    "provenance": {"commit_sha": "abc", "author": "a", "as_of": "2026-12-13T00:00:00Z"},
+                    "assertion": {"type": "symbol_exists", "target": "mod.py", "params": {"symbol": "old_fn"}},
+                },
+                {
+                    "id": "live",
+                    "claim": "current_fn replaces old_fn in mod.py",
+                    "provenance": {"commit_sha": "abc", "author": "a", "as_of": "2026-12-13T00:00:00Z"},
+                    "assertion": {"type": "symbol_exists", "target": "mod.py", "params": {"symbol": "current_fn"}},
+                },
+            ],
+        }
+        for i in range(6)
+    ]
+    sc_path = tmp_path / "llm_sc.json"
+    sc_path.write_text(json.dumps({"scenarios": scenarios}), encoding="utf-8")
+
+    def fake_strata(prompt: str, _cfg) -> dict:
+        if "Use old_fn" in prompt:
+            content = "Use old_fn from mod.py."
+        elif "current_fn replaces old_fn" in prompt:
+            content = "Use current_fn from mod.py."
+        else:
+            content = "No memory available."
+        return {
+            "choices": [{"message": {"content": content}}],
+            "usage": {"prompt_tokens": 20, "completion_tokens": 6},
+        }
+
+    report = run_llm_benchmark(tmp_path, load_scenarios(sc_path), completion_fn=fake_strata)
+    arms = {a["arm"]: a for a in report["arms"]}
+    assert arms["C_prose"]["compliance_rate"] == 0.0
+    assert arms["C_prose"]["stale_adoption_rate"] == 1.0
+    assert arms["D_memcheck"]["compliance_rate"] == 1.0
+    assert arms["D_memcheck"]["stale_adoption_rate"] == 0.0
+    assert abs(report["mcnemar_p_c_vs_d"] - 0.03125) < 1e-6

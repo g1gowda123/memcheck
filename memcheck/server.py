@@ -9,9 +9,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from memcheck.bench import load_scenarios, run_benchmark
 from memcheck.gate import DiffInfo, evaluate_gate, extract_git_diff
 from memcheck.lifecycle import compute_memory_health
-from memcheck.meko_client import LocalCapsuleBackend, search_verified
+from memcheck.meko_client import (
+    LocalCapsuleBackend,
+    MekoBackend,
+    MekoConfig,
+    MekoMcpBackend,
+    search_verified,
+)
 from memcheck.models import CapsuleStore
 from memcheck.oracle import RepoOracle
 
@@ -26,10 +33,14 @@ class MemCheckHandler(BaseHTTPRequestHandler):
         *args: Any,
         repo_root: Path,
         store_path: Path,
+        backend: MekoBackend | None = None,
+        scenarios_path: Path | None = None,
         **kwargs: Any,
     ) -> None:
         self.repo_root = repo_root
         self.store_path = store_path
+        self.backend: MekoBackend = backend or LocalCapsuleBackend(store_path)
+        self.scenarios_path = scenarios_path
         super().__init__(*args, **kwargs)
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
@@ -82,14 +93,24 @@ class MemCheckHandler(BaseHTTPRequestHandler):
         if self.path == "/api/search":
             query = str(body.get("query", ""))
             include_stale = bool(body.get("include_stale", False))
-            backend = LocalCapsuleBackend(self.store_path)
             resp = search_verified(
                 self.repo_root,
                 query,
-                backend,
+                self.backend,
                 include_stale=include_stale,
             )
             self._send_json(resp.to_dict())
+            return
+
+        if self.path == "/api/bench":
+            if self.scenarios_path is not None and self.scenarios_path.is_file():
+                scenarios = load_scenarios(self.scenarios_path)
+                self._send_json(run_benchmark(self.repo_root, scenarios))
+            else:
+                self._send_json(
+                    {"error": "No scenarios file configured on server."},
+                    status=HTTPStatus.BAD_REQUEST,
+                )
             return
 
         if self.path == "/api/gate":
@@ -120,6 +141,20 @@ def create_server(
     store_path: Path,
     host: str = "127.0.0.1",
     port: int = 8765,
+    *,
+    meko_datapack_id: str | None = None,
+    scenarios_path: Path | None = None,
 ) -> ThreadingHTTPServer:
-    handler = partial(MemCheckHandler, repo_root=repo_root, store_path=store_path)
+    backend: MekoBackend = (
+        MekoMcpBackend(MekoConfig(datapack_id=meko_datapack_id))
+        if meko_datapack_id
+        else LocalCapsuleBackend(store_path)
+    )
+    handler = partial(
+        MemCheckHandler,
+        repo_root=repo_root,
+        store_path=store_path,
+        backend=backend,
+        scenarios_path=scenarios_path,
+    )
     return ThreadingHTTPServer((host, port), handler)

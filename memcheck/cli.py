@@ -11,7 +11,8 @@ from memcheck.bench import load_scenarios, run_benchmark
 from memcheck.extract_scenarios import write_scenarios_file
 from memcheck.gate import evaluate_gate, extract_git_diff
 from memcheck.lifecycle import compute_memory_health
-from memcheck.meko_client import LocalCapsuleBackend
+from memcheck.llm_bench import run_llm_benchmark
+from memcheck.meko_client import LocalCapsuleBackend, MekoConfig, MekoMcpBackend
 from memcheck.models import CapsuleStore, VerdictStatus
 from memcheck.oracle import RepoOracle
 from memcheck.reviewer import review_workspace
@@ -57,6 +58,8 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     serve_p.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     serve_p.add_argument("--port", type=int, default=8765, help="Bind port (default: 8765)")
+    serve_p.add_argument("--meko-datapack", default="", help="Optional live Meko datapack UUID")
+    serve_p.add_argument("--scenarios", type=Path, default=None, help="Optional scenarios JSON for /api/bench")
 
     bench_p = sub.add_parser("bench", help="Run 4-arm paired benchmark")
     bench_p.add_argument("repo", type=Path, help="Path to target git repository")
@@ -76,7 +79,13 @@ def _build_parser() -> argparse.ArgumentParser:
     rev_p.add_argument("--staged", action="store_true")
     rev_p.add_argument("--cite", action="append", default=[])
     rev_p.add_argument("--no-llm", action="store_true", help="Use deterministic fallback only")
+    rev_p.add_argument("--meko-datapack", default="", help="Optional live Meko datapack UUID")
     rev_p.add_argument("--json", action="store_true", help="Output JSON verdict")
+
+    llm_p = sub.add_parser("llm-bench", help="Run 4-arm LLM-in-the-loop benchmark via Strata")
+    llm_p.add_argument("repo", type=Path, help="Path to target git repository")
+    llm_p.add_argument("--scenarios", type=Path, required=True, help="Scenarios JSON file")
+    llm_p.add_argument("--json", action="store_true", help="Output JSON report")
 
     health_p = sub.add_parser("health", help="Print memory store health summary")
     health_p.add_argument("repo", type=Path, help="Path to target git repository")
@@ -160,7 +169,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "gate":
         return _cmd_gate(args.repo, args.store, args.staged, args.cite, args.json)
     if args.command == "serve":
-        server = create_server(args.repo, args.store, host=args.host, port=args.port)
+        server = create_server(
+            args.repo,
+            args.store,
+            host=args.host,
+            port=args.port,
+            meko_datapack_id=args.meko_datapack or None,
+            scenarios_path=args.scenarios,
+        )
         print(f"MemCheck Live Demo running at http://{args.host}:{args.port}")
         try:
             server.serve_forever()
@@ -219,10 +235,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Extracted {count} scenario(s) to {args.out}")
         return 0
     if args.command == "review":
+        backend = (
+            MekoMcpBackend(MekoConfig(datapack_id=args.meko_datapack))
+            if args.meko_datapack
+            else LocalCapsuleBackend(args.store)
+        )
         verdict = review_workspace(
             args.repo,
             args.store,
-            LocalCapsuleBackend(args.store),
+            backend,
             staged=args.staged,
             cited_ids=args.cite,
             use_llm=not args.no_llm,
@@ -232,6 +253,20 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(f"[{verdict.action}] ({verdict.model_used}) {verdict.summary}")
         return 0 if verdict.action == "APPROVE" else 1
+    if args.command == "llm-bench":
+        scenarios = load_scenarios(args.scenarios)
+        report = run_llm_benchmark(args.repo, scenarios)
+        if args.json:
+            print(json.dumps(report, indent=2))
+        else:
+            for arm in report["arms"]:
+                print(
+                    f"{arm['arm']:12s} | compliance={arm['compliance_rate']:.2%} "
+                    f"| stale_adopt={arm['stale_adoption_rate']:.2%} "
+                    f"| prompt_tok={arm['avg_prompt_tokens']:.1f}"
+                )
+            print(f"Exact McNemar p (C vs D): {report['mcnemar_p_c_vs_d']}")
+        return 0
     if args.command == "health":
         store = CapsuleStore.load(args.store)
         summary = compute_memory_health(args.repo, store.capsules)

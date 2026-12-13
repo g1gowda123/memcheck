@@ -60,6 +60,18 @@ def test_server_endpoints(tmp_path: Path) -> None:
             search_data = json.loads(resp.read().decode("utf-8"))
             assert search_data["filtered_stale_count"] == 1
             assert [h["capsule"]["id"] for h in search_data["hits"]] == ["c-live"]
+
+        bench_req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/bench",
+            data=b"{}",
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(bench_req)
+            assert False, "Expected 400 when scenarios_path is unset"
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 400
     finally:
         server.shutdown()
         server.server_close()
