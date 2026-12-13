@@ -8,7 +8,7 @@ from pathlib import Path
 
 from memcheck.cli import main as cli_main
 from memcheck.gate import DiffInfo, evaluate_gate
-from memcheck.meko_client import LocalCapsuleBackend, search_verified
+from memcheck.meko_client import LocalCapsuleBackend, MekoConfig, MekoMcpBackend, search_verified
 from memcheck.models import Assertion, CapsuleStore, MemoryCapsule, Provenance, TrustTier
 
 
@@ -87,3 +87,26 @@ def test_local_backend_and_verified_search_filters_stale(tmp_path: Path) -> None
     arm_c = search_verified(tmp_path, "auth", backend, include_stale=True)
     assert arm_c.filtered_stale_count == 0
     assert {h.capsule.id for h in arm_c.hits} == {"stale-auth", "live-auth"}
+
+
+def test_meko_mcp_backend_parses_context_search_dict_shape(tmp_path: Path) -> None:
+    (tmp_path / "auth.py").write_text("class JwtAuth:\n    pass\n", encoding="utf-8")
+    live_cap = _cap("live-auth", "Use JwtAuth", Assertion("symbol_exists", "auth.py", {"symbol": "JwtAuth"}))
+    stale_cap = _cap("stale-auth", "Use CookieAuth", Assertion("symbol_exists", "auth.py", {"symbol": "CookieAuth"}))
+
+    client = MekoMcpBackend(MekoConfig(datapack_id="dp-uuid", conversation_id="conv-1", api_key="tok"))
+    client.call_tool = lambda name, args: {  # type: ignore[method-assign]
+        "match_quality": "high",
+        "agent_hint": "Verified",
+        "results": {
+            "knowledge_base": [],
+            "memory": [
+                {"score": 0.9, "metadata": {"memcheck_capsule": live_cap.to_dict()}},
+                {"score": 0.8, "metadata": {"memcheck_capsule": stale_cap.to_dict()}},
+            ],
+        },
+    }
+
+    res = search_verified(tmp_path, "auth", client, include_stale=False)
+    assert res.filtered_stale_count == 1
+    assert [h.capsule.id for h in res.hits] == ["live-auth"]

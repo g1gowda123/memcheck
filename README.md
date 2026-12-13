@@ -53,4 +53,4 @@ Only one coding agent works on the repository at a time, sharing one Meko datapa
 2. **OpenCode (free tier)** — picks up the next task cold, runs `memcheck audit` / `memcheck gate`.
 3. **Qwen 4 35B (via Strata)** — runs `memcheck review` against verified-current memories and emits a trace receipt.
 
-See [docs/OPENCODE_SETUP.md](docs/OPENCODE_SETUP.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), and [docs/BENCHMARK_PROTOCOL.md](docs/BENCHMARK_PROTOCOL.md).
+See [docs/MEKO_LOCAL_SETUP.md](docs/MEKO_LOCAL_SETUP.md), [docs/OPENCODE_SETUP.md](docs/OPENCODE_SETUP.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), and [docs/BENCHMARK_PROTOCOL.md](docs/BENCHMARK_PROTOCOL.md).

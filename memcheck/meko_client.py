@@ -1,10 +1,11 @@
-"""Meko REST/MCP adapter with deterministic local fallback and act-time verification."""
+"""Meko MCP & REST adapters with deterministic local fallback and act-time verification."""
 
 from __future__ import annotations
 
 import json
 import os
 import re
+import subprocess
 import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass, field
@@ -22,6 +23,7 @@ class MekoConfig:
     base_url: str = "http://127.0.0.1:7777"
     api_key: str = ""
     datapack_id: str = "default"
+    conversation_id: str = ""
 
     @classmethod
     def from_env(cls) -> MekoConfig:
@@ -29,7 +31,25 @@ class MekoConfig:
             base_url=os.environ.get("MEKO_BASE_URL", "http://127.0.0.1:7777").rstrip("/"),
             api_key=os.environ.get("MEKO_API_KEY", ""),
             datapack_id=os.environ.get("MEKO_DATAPACK_ID", "default"),
+            conversation_id=os.environ.get("MEKO_CONVERSATION_ID", ""),
         )
+
+
+def discover_local_meko_token() -> str:
+    """Read local Meko Bearer token via `meko agent connect` if available."""
+    try:
+        out = subprocess.check_output(
+            ["meko", "agent", "connect"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+        )
+    except (subprocess.SubprocessError, FileNotFoundError):
+        return ""
+    for line in out.splitlines():
+        if line.strip().startswith("Token "):
+            return line.strip().split()[-1]
+    return ""
 
 
 @dataclass(frozen=True)
@@ -69,14 +89,14 @@ class VerifiedSearchResponse:
 
 
 class MekoBackend(Protocol):
-    """Minimal interface shared by local offline store and live Meko REST API."""
+    """Minimal interface shared by local offline store and live Meko."""
 
     def add_capsule(self, capsule: MemoryCapsule) -> dict[str, Any]: ...
     def search_capsules(self, query: str, limit: int = 5) -> dict[str, Any]: ...
 
 
 class LocalCapsuleBackend:
-    """Offline/test backend over CapsuleStore with simple token-overlap scoring."""
+    """Offline/test backend over CapsuleStore with token-overlap scoring."""
 
     def __init__(self, store_path: Path) -> None:
         self.store_path = store_path
@@ -117,47 +137,133 @@ class LocalCapsuleBackend:
         }
 
 
-class MekoRestBackend:
-    """HTTP client for Meko /api/v1 endpoints (local binary or Meko Cloud)."""
+class MekoMcpBackend:
+    """Live Meko Streamable HTTP MCP client (`/mcp`: memory_add, context_search)."""
 
-    def __init__(self, config: MekoConfig | None = None, timeout_s: float = 10.0) -> None:
-        self.config = config or MekoConfig.from_env()
+    def __init__(self, config: MekoConfig | None = None, timeout_s: float = 15.0) -> None:
+        cfg = config or MekoConfig.from_env()
+        token = cfg.api_key or discover_local_meko_token()
+        self.config = MekoConfig(
+            base_url=cfg.base_url,
+            api_key=token,
+            datapack_id=cfg.datapack_id,
+            conversation_id=cfg.conversation_id,
+        )
         self.timeout_s = timeout_s
+        self._req_id = 0
+        self._initialized = False
+        self._conversation_id = cfg.conversation_id
 
-    def status(self) -> dict[str, Any]:
-        return self._request("GET", "/api/v1/status")
+    def ensure_conversation(self) -> str:
+        if self._conversation_id:
+            return self._conversation_id
+        res = self._call_raw(
+            "conversation_create",
+            {"datapack_id": self.config.datapack_id, "title": "memcheck-session"},
+        )
+        cid = res.get("conversation_id") or res.get("id") or ""
+        if not cid:
+            raise RuntimeError(f"Meko conversation_create did not return conversation_id: {res}")
+        self._conversation_id = str(cid)
+        return self._conversation_id
+
+    def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        args = dict(arguments)
+        if name != "conversation_create" and "conversation_id" not in args:
+            args["conversation_id"] = self.ensure_conversation()
+        return self._call_raw(name, args)
+
+    def _call_raw(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        if not self._initialized:
+            self._rpc(
+                "initialize",
+                {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {},
+                    "clientInfo": {"name": "memcheck", "version": "0.1.0"},
+                },
+            )
+            self._initialized = True
+        res = self._rpc("tools/call", {"name": name, "arguments": arguments})
+        if "error" in res:
+            raise RuntimeError(f"Meko MCP tool '{name}' failed: {res['error']}")
+        result = res.get("result", {})
+        if result.get("isError"):
+            raise RuntimeError(f"Meko MCP tool '{name}' error: {result}")
+        for item in result.get("content", []):
+            if item.get("type") == "text":
+                try:
+                    return json.loads(item["text"])
+                except json.JSONDecodeError:
+                    return {"text": item["text"]}
+        return result
 
     def add_capsule(self, capsule: MemoryCapsule) -> dict[str, Any]:
-        payload = {
-            "datapack_id": self.config.datapack_id,
-            "content": capsule.claim,
-            "metadata": capsule.to_dict(),
-        }
-        return self._request("POST", "/api/v1/memories", payload)
+        return self.call_tool(
+            "memory_add",
+            {
+                "datapack_id": self.config.datapack_id,
+                "text": capsule.claim,
+                "metadata": {"memcheck_capsule": capsule.to_dict()},
+            },
+        )
 
     def search_capsules(self, query: str, limit: int = 5) -> dict[str, Any]:
-        payload = {
-            "datapack_id": self.config.datapack_id,
-            "query": query,
-            "limit": limit,
-        }
-        return self._request("POST", "/api/v1/context/search", payload)
+        raw = self.call_tool(
+            "context_search",
+            {
+                "datapack_id": self.config.datapack_id,
+                "query": query,
+                "limit": limit,
+            },
+        )
+        raw_results = raw.get("results", [])
+        if isinstance(raw_results, dict):
+            candidates = raw_results.get("memory", [])
+        elif isinstance(raw_results, list):
+            candidates = raw_results
+        else:
+            candidates = raw.get("memories", [])
 
-    def _request(
-        self, method: str, path: str, body: dict[str, Any] | None = None
-    ) -> dict[str, Any]:
-        url = f"{self.config.base_url}{path}"
-        data = json.dumps(body).encode("utf-8") if body is not None else None
-        headers = {"Content-Type": "application/json"}
+        results: list[dict[str, Any]] = []
+        for item in candidates:
+            if not isinstance(item, dict):
+                continue
+            meta = item.get("metadata") or {}
+            cap_data = meta.get("memcheck_capsule")
+            if isinstance(cap_data, dict):
+                results.append(
+                    {
+                        "score": float(item.get("score", item.get("relevance", 0.0))),
+                        "capsule": cap_data,
+                    }
+                )
+        return {
+            "match_quality": raw.get("match_quality", "empty" if not results else "medium"),
+            "agent_hint": raw.get("agent_hint", ""),
+            "results": results,
+            "raw": raw,
+        }
+
+    def _rpc(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        self._req_id += 1
+        url = f"{self.config.base_url}/mcp"
+        body = json.dumps(
+            {"jsonrpc": "2.0", "id": self._req_id, "method": method, "params": params}
+        ).encode("utf-8")
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+        }
         if self.config.api_key:
             headers["Authorization"] = f"Bearer {self.config.api_key}"
-        req = urllib.request.Request(url, data=data, headers=headers, method=method)
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"Meko API {method} {path} failed ({exc.code}): {detail}") from exc
+        req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+            text = resp.read().decode("utf-8")
+        for line in text.splitlines():
+            if line.startswith("data: "):
+                return json.loads(line[6:])
+        return json.loads(text)
 
 
 def search_verified(
