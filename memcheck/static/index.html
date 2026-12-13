@@ -52,6 +52,10 @@
     .card { border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; margin-bottom: 8px; background: var(--bg); }
     .meta { color: var(--muted); font-size: 0.82rem; margin-top: 4px; }
     pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 10px; overflow-x: auto; font-size: 0.82rem; }
+    .bar-row { display: grid; grid-template-columns: 110px 1fr 140px; gap: 10px; align-items: center; margin: 8px 0; font-size: 0.85rem; }
+    .bar-track { height: 14px; background: var(--bg); border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
+    .bar-fill { height: 100%; background: var(--ok); }
+    .bar-fill.stale { background: var(--bad); }
   </style>
 </head>
 <body>
@@ -172,7 +176,29 @@
         document.getElementById('benchOut').textContent = data.error;
         return;
       }
-      document.getElementById('benchOut').innerHTML = `<pre>${JSON.stringify(data, null, 2)}</pre>`;
+      const ora = data.oracle;
+      const ci = data.paired_delta_ci;
+      let html = `
+        <div class="meta" style="margin-bottom:10px;">
+          <strong>Oracle vs Git Truth:</strong> P=${ora.precision} · R=${ora.recall} · F1=${ora.f1} |
+          <strong>McNemar p (C vs D):</strong> ${data.mcnemar_p_c_vs_d} |
+          <strong>95% CI (D - C):</strong> [${ci[0]}, ${ci[1]}]
+        </div>
+      `;
+      for (const arm of data.arms) {
+        const compPct = (arm.compliance_rate * 100).toFixed(1);
+        const contPct = (arm.contamination_at_5 * 100).toFixed(1);
+        html += `
+          <div class="bar-row">
+            <strong>${arm.arm}</strong>
+            <div class="bar-track" title="Compliance ${compPct}%">
+              <div class="bar-fill" style="width:${compPct}%"></div>
+            </div>
+            <span class="meta">${compPct}% ok · ${contPct}% stale · ${arm.context_tokens_avg} tok</span>
+          </div>
+        `;
+      }
+      document.getElementById('benchOut').innerHTML = html;
     }
 
     document.getElementById('refreshBtn').addEventListener('click', loadAudit);

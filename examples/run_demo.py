@@ -99,6 +99,7 @@ if __name__ == "__main__":
     if not args.serve:
         print(json.dumps(run_demo(), indent=2))
     else:
+        from memcheck.extract_scenarios import write_scenarios_file
         from memcheck.server import create_server
 
         with tempfile.TemporaryDirectory(prefix="memcheck-live-") as tmp:
@@ -109,6 +110,8 @@ if __name__ == "__main__":
 
             auth_file = repo / "auth.py"
             auth_file.write_text("class CookieAuth:\n    pass\n", encoding="utf-8")
+            (repo / "routes.py").write_text("def register_routes(): pass\n", encoding="utf-8")
+            (repo / "config.py").write_text("def load_settings(): pass\n", encoding="utf-8")
             _git(repo, "add", ".")
             _git(repo, "commit", "-m", "feat: add CookieAuth")
 
@@ -133,7 +136,7 @@ if __name__ == "__main__":
                 propose_capsule(
                     repo,
                     "auth-jwt-v2",
-                    "Use JwtAuth in auth.py for session validation.",
+                    "JwtAuth replaces CookieAuth in auth.py for session validation.",
                     "session-2-opencode",
                     assertion=Assertion("symbol_exists", "auth.py", {"symbol": "JwtAuth"}),
                     supersedes="auth-cookie-v1",
@@ -142,7 +145,10 @@ if __name__ == "__main__":
             ratify_capsule(repo, store, "auth-jwt-v2")
             store.save(store_path)
 
-            srv = create_server(repo, store_path, port=args.port)
+            sc_path = repo / "scenarios.json"
+            write_scenarios_file(repo, sc_path)
+
+            srv = create_server(repo, store_path, port=args.port, scenarios_path=sc_path)
             print(f"Interactive failure-and-save demo at http://127.0.0.1:{args.port}")
             try:
                 srv.serve_forever()

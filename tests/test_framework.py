@@ -155,3 +155,46 @@ def test_cli_init_with_hook_and_demo(tmp_path: Path) -> None:
     assert summary["arm_d_filtered_stale"] == 1
     assert summary["gate_decision_when_citing_stale"] == "BLOCK"
     assert summary["final_health"]["current"] == 1
+
+
+def test_cli_supersede(tmp_path: Path) -> None:
+    (tmp_path / "svc.py").write_text("def new_svc(): pass\n", encoding="utf-8")
+    store_path = tmp_path / "capsules.json"
+    CapsuleStore(
+        [
+            propose_capsule(
+                tmp_path,
+                "old-svc",
+                "Use old_svc()",
+                "agent-a",
+                assertion=Assertion("symbol_exists", "svc.py", {"symbol": "old_svc"}),
+            )
+        ]
+    ).save(store_path)
+
+    code = cli_main(
+        [
+            "supersede",
+            str(tmp_path),
+            "--store",
+            str(store_path),
+            "--old-id",
+            "old-svc",
+            "--new-id",
+            "new-svc",
+            "--claim",
+            "new_svc replaces old_svc",
+            "--type",
+            "symbol_exists",
+            "--target",
+            "svc.py",
+            "--symbol",
+            "new_svc",
+        ]
+    )
+    assert code == 0
+    reloaded = CapsuleStore.load(store_path)
+    by_id = {c.id: c for c in reloaded.capsules}
+    assert by_id["old-svc"].trust_tier == TrustTier.DEPRECATED
+    assert by_id["new-svc"].trust_tier == TrustTier.RATIFIED
+    assert by_id["new-svc"].supersedes == "old-svc"

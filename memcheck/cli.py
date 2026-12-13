@@ -10,7 +10,7 @@ from pathlib import Path
 from memcheck.bench import load_scenarios, run_benchmark
 from memcheck.extract_scenarios import write_scenarios_file
 from memcheck.gate import evaluate_gate, extract_git_diff
-from memcheck.lifecycle import compute_memory_health
+from memcheck.lifecycle import compute_memory_health, supersede_capsule
 from memcheck.llm_bench import run_llm_benchmark
 from memcheck.meko_client import LocalCapsuleBackend, MekoConfig, MekoMcpBackend
 from memcheck.models import CapsuleStore, VerdictStatus
@@ -96,6 +96,22 @@ def _build_parser() -> argparse.ArgumentParser:
     init_p.add_argument("repo", type=Path, help="Path to target git repository")
     init_p.add_argument("--store", type=Path, default=Path("capsules.json"))
     init_p.add_argument("--hook", action="store_true", help="Install git pre-commit hook")
+
+    sync_p = sub.add_parser("sync", help="Push capsules.json into a live Meko datapack")
+    sync_p.add_argument("--store", type=Path, default=Path("capsules.json"))
+    sync_p.add_argument("--meko-datapack", required=True, help="Target Meko datapack UUID")
+
+    sup_p = sub.add_parser("supersede", help="Deprecate a stale capsule and add its replacement")
+    sup_p.add_argument("repo", type=Path, help="Path to target git repository")
+    sup_p.add_argument("--store", type=Path, default=Path("capsules.json"))
+    sup_p.add_argument("--old-id", required=True)
+    sup_p.add_argument("--new-id", required=True)
+    sup_p.add_argument("--claim", required=True)
+    sup_p.add_argument("--author", default="agent")
+    sup_p.add_argument("--type", dest="assertion_type", required=True)
+    sup_p.add_argument("--target", required=True)
+    sup_p.add_argument("--symbol", default="")
+    sup_p.add_argument("--pattern", default="")
     return parser
 
 
@@ -293,6 +309,34 @@ def main(argv: list[str] | None = None) -> int:
             )
             hook_path.chmod(0o755)
             print(f"Installed pre-commit hook at {hook_path}")
+        return 0
+    if args.command == "sync":
+        store = CapsuleStore.load(args.store)
+        backend = MekoMcpBackend(MekoConfig(datapack_id=args.meko_datapack))
+        for cap in store.capsules:
+            backend.add_capsule(cap)
+        print(f"Synced {len(store.capsules)} capsule(s) to Meko datapack {args.meko_datapack}")
+        return 0
+    if args.command == "supersede":
+        from memcheck.models import Assertion
+
+        store = CapsuleStore.load(args.store)
+        params: dict[str, str] = {}
+        if args.symbol:
+            params["symbol"] = args.symbol
+        if args.pattern:
+            params["pattern"] = args.pattern
+        new_cap = supersede_capsule(
+            args.repo,
+            store,
+            old_id=args.old_id,
+            new_id=args.new_id,
+            new_claim=args.claim,
+            author=args.author,
+            new_assertion=Assertion(args.assertion_type, args.target, params),
+        )
+        store.save(args.store)
+        print(f"Superseded '{args.old_id}' -> '{new_cap.id}' ({new_cap.trust_tier.value})")
         return 0
     return 2
 
