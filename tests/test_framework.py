@@ -130,3 +130,22 @@ def test_reviewer_offline_fallback_and_cli(tmp_path: Path, capsys) -> None:
     assert code == 0
     health_out = json.loads(capsys.readouterr().out)
     assert health_out["current"] == 1
+
+
+def test_cli_init_with_hook_and_demo(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", str(tmp_path)], check=True, capture_output=True)
+    code = cli_main(["init", str(tmp_path), "--hook"])
+    assert code == 0
+    assert (tmp_path / "capsules.json").is_file()
+    hook = tmp_path / ".git" / "hooks" / "pre-commit"
+    assert hook.is_file()
+    assert "memcheck.cli gate" in hook.read_text(encoding="utf-8")
+
+    from examples.run_demo import run_demo
+
+    summary = run_demo()
+    assert summary["arm_c_hits"] == 1
+    assert summary["arm_d_hits"] == 0
+    assert summary["arm_d_filtered_stale"] == 1
+    assert summary["gate_decision_when_citing_stale"] == "BLOCK"
+    assert summary["final_health"]["current"] == 1

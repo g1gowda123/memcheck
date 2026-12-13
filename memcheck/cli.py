@@ -81,6 +81,11 @@ def _build_parser() -> argparse.ArgumentParser:
     health_p.add_argument("repo", type=Path, help="Path to target git repository")
     health_p.add_argument("--store", type=Path, default=Path("capsules.json"))
     health_p.add_argument("--json", action="store_true")
+
+    init_p = sub.add_parser("init", help="Initialize capsules.json and optional pre-commit hook")
+    init_p.add_argument("repo", type=Path, help="Path to target git repository")
+    init_p.add_argument("--store", type=Path, default=Path("capsules.json"))
+    init_p.add_argument("--hook", action="store_true", help="Install git pre-commit hook")
     return parser
 
 
@@ -207,6 +212,22 @@ def main(argv: list[str] | None = None) -> int:
                 f"total={summary.total} current={summary.current} invalid={summary.invalid} "
                 f"coverage={summary.assertion_coverage_pct}% stale_rate={summary.stale_rate_pct}%"
             )
+        return 0
+    if args.command == "init":
+        store_file = args.store if args.store.is_absolute() else (args.repo / args.store)
+        if not store_file.exists():
+            CapsuleStore([]).save(store_file)
+            print(f"Created {store_file}")
+        if args.hook:
+            hooks_dir = args.repo / ".git" / "hooks"
+            hooks_dir.mkdir(parents=True, exist_ok=True)
+            hook_path = hooks_dir / "pre-commit"
+            hook_path.write_text(
+                f"#!/usr/bin/env sh\npython3 -m memcheck.cli gate . --store {store_file.name} --staged\n",
+                encoding="utf-8",
+            )
+            hook_path.chmod(0o755)
+            print(f"Installed pre-commit hook at {hook_path}")
         return 0
     return 2
 

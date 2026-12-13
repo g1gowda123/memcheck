@@ -65,6 +65,11 @@
     </header>
 
     <section style="margin-bottom: 20px;">
+      <h2>Memory Health</h2>
+      <div id="healthBar" class="meta">Loading health metrics…</div>
+    </section>
+
+    <section style="margin-bottom: 20px;">
       <h2>1. Live Memory Capsules (<span id="repoPath">loading…</span>)</h2>
       <div id="capsuleList"></div>
     </section>
@@ -95,8 +100,14 @@
 
   <script>
     async function loadAudit() {
-      const res = await fetch('/api/audit');
-      const data = await res.json();
+      const [auditRes, healthRes] = await Promise.all([fetch('/api/audit'), fetch('/api/health')]);
+      const data = await auditRes.json();
+      const health = await healthRes.json();
+      document.getElementById('healthBar').innerHTML =
+        `total=<strong>${health.total}</strong> · current=<strong>${health.current}</strong> · ` +
+        `invalid=<strong>${health.invalid}</strong> · ratified=<strong>${health.ratified}</strong> · ` +
+        `assertion_coverage=<strong>${health.assertion_coverage_pct}%</strong> · ` +
+        `stale_rate=<strong>${health.stale_rate_pct}%</strong>`;
       document.getElementById('repoPath').textContent = data.repo;
       const list = document.getElementById('capsuleList');
       list.innerHTML = '';

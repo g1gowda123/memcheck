@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from memcheck.gate import DiffInfo, evaluate_gate, extract_git_diff
+from memcheck.lifecycle import compute_memory_health
 from memcheck.meko_client import LocalCapsuleBackend, search_verified
 from memcheck.models import CapsuleStore
 from memcheck.oracle import RepoOracle
@@ -64,6 +65,12 @@ class MemCheckHandler(BaseHTTPRequestHandler):
                     ],
                 }
             )
+            return
+
+        if self.path == "/api/health":
+            store = CapsuleStore.load(self.store_path)
+            health = compute_memory_health(self.repo_root, store.capsules)
+            self._send_json(health.to_dict())
             return
 
         self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)

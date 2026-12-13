@@ -44,6 +44,12 @@ def test_server_endpoints(tmp_path: Path) -> None:
             audit_data = json.loads(resp.read().decode("utf-8"))
             assert len(audit_data["capsules"]) == 2
 
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health") as resp:
+            health_data = json.loads(resp.read().decode("utf-8"))
+            assert health_data["total"] == 2
+            assert health_data["current"] == 1
+            assert health_data["invalid"] == 1
+
         req = urllib.request.Request(
             f"http://127.0.0.1:{port}/api/search",
             data=json.dumps({"query": "main.py", "include_stale": False}).encode("utf-8"),

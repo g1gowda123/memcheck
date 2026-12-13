@@ -1,0 +1,118 @@
+{
+  "capsules": [
+    {
+      "id": "arch-oracle-root",
+      "claim": "RepoOracle must exist in memcheck/oracle.py and never resolve paths outside repo_root.",
+      "provenance": {
+        "commit_sha": "43f6108",
+        "author": "antigravity",
+        "as_of": "2026-12-13T11:43:00Z",
+        "file_hashes": {}
+      },
+      "assertion": {
+        "type": "symbol_exists",
+        "target": "memcheck/oracle.py",
+        "params": {
+          "symbol": "RepoOracle"
+        }
+      },
+      "trust_tier": "ratified",
+      "supersedes": null
+    },
+    {
+      "id": "arch-gate-receipt",
+      "claim": "PR gate evaluation must use evaluate_gate in memcheck/gate.py and emit a DecisionReceipt.",
+      "provenance": {
+        "commit_sha": "43f6108",
+        "author": "antigravity",
+        "as_of": "2026-12-13T11:43:00Z",
+        "file_hashes": {}
+      },
+      "assertion": {
+        "type": "symbol_exists",
+        "target": "memcheck/gate.py",
+        "params": {
+          "symbol": "evaluate_gate"
+        }
+      },
+      "trust_tier": "ratified",
+      "supersedes": null
+    },
+    {
+      "id": "arch-verified-search",
+      "claim": "Meko retrieval must pass through search_verified in memcheck/meko_client.py before acting.",
+      "provenance": {
+        "commit_sha": "43f6108",
+        "author": "antigravity",
+        "as_of": "2026-12-13T11:43:00Z",
+        "file_hashes": {}
+      },
+      "assertion": {
+        "type": "symbol_exists",
+        "target": "memcheck/meko_client.py",
+        "params": {
+          "symbol": "search_verified"
+        }
+      },
+      "trust_tier": "ratified",
+      "supersedes": null
+    },
+    {
+      "id": "arch-registry-schema",
+      "claim": "Assertion registry supports both SQLiteRegistry and PostgresRegistry in memcheck/registry.py.",
+      "provenance": {
+        "commit_sha": "43f6108",
+        "author": "antigravity",
+        "as_of": "2026-12-13T11:43:00Z",
+        "file_hashes": {}
+      },
+      "assertion": {
+        "type": "symbol_exists",
+        "target": "memcheck/registry.py",
+        "params": {
+          "symbol": "PostgresRegistry"
+        }
+      },
+      "trust_tier": "ratified",
+      "supersedes": null
+    },
+    {
+      "id": "arch-strata-reviewer",
+      "claim": "Local Qwen 4 35B PR review is routed through review_workspace in memcheck/reviewer.py.",
+      "provenance": {
+        "commit_sha": "43f6108",
+        "author": "antigravity",
+        "as_of": "2026-12-13T11:43:00Z",
+        "file_hashes": {}
+      },
+      "assertion": {
+        "type": "symbol_exists",
+        "target": "memcheck/reviewer.py",
+        "params": {
+          "symbol": "review_workspace"
+        }
+      },
+      "trust_tier": "ratified",
+      "supersedes": null
+    },
+    {
+      "id": "inv-zero-core-deps",
+      "claim": "Core package in pyproject.toml must keep zero required third-party dependencies.",
+      "provenance": {
+        "commit_sha": "43f6108",
+        "author": "antigravity",
+        "as_of": "2026-12-13T11:43:00Z",
+        "file_hashes": {}
+      },
+      "assertion": {
+        "type": "regex_present",
+        "target": "pyproject.toml",
+        "params": {
+          "pattern": "^dependencies = \\[\\]$"
+        }
+      },
+      "trust_tier": "ratified",
+      "supersedes": null
+    }
+  ]
+}
