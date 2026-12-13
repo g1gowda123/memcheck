@@ -8,9 +8,13 @@ import sys
 from pathlib import Path
 
 from memcheck.bench import load_scenarios, run_benchmark
+from memcheck.extract_scenarios import write_scenarios_file
 from memcheck.gate import evaluate_gate, extract_git_diff
+from memcheck.lifecycle import compute_memory_health
+from memcheck.meko_client import LocalCapsuleBackend
 from memcheck.models import CapsuleStore, VerdictStatus
 from memcheck.oracle import RepoOracle
+from memcheck.reviewer import review_workspace
 from memcheck.server import create_server
 
 
@@ -58,6 +62,25 @@ def _build_parser() -> argparse.ArgumentParser:
     bench_p.add_argument("repo", type=Path, help="Path to target git repository")
     bench_p.add_argument("--scenarios", type=Path, required=True, help="Scenarios JSON file")
     bench_p.add_argument("--json", action="store_true", help="Output JSON report")
+
+    ext_p = sub.add_parser("extract-scenarios", help="Mine git history into benchmark scenarios")
+    ext_p.add_argument("repo", type=Path, help="Path to target git repository")
+    ext_p.add_argument("--out", type=Path, required=True, help="Output scenarios JSON path")
+    ext_p.add_argument("--max-commits", type=int, default=100)
+    ext_p.add_argument("--max-scenarios", type=int, default=30)
+
+    rev_p = sub.add_parser("review", help="Run PR reviewer (Strata Qwen + MemCheck gate)")
+    rev_p.add_argument("repo", type=Path, help="Path to target git repository")
+    rev_p.add_argument("--store", type=Path, default=Path("capsules.json"))
+    rev_p.add_argument("--staged", action="store_true")
+    rev_p.add_argument("--cite", action="append", default=[])
+    rev_p.add_argument("--no-llm", action="store_true", help="Use deterministic fallback only")
+    rev_p.add_argument("--json", action="store_true", help="Output JSON verdict")
+
+    health_p = sub.add_parser("health", help="Print memory store health summary")
+    health_p.add_argument("repo", type=Path, help="Path to target git repository")
+    health_p.add_argument("--store", type=Path, default=Path("capsules.json"))
+    health_p.add_argument("--json", action="store_true")
     return parser
 
 
@@ -150,6 +173,40 @@ def main(argv: list[str] | None = None) -> int:
                     f"({arm['compliant']}/{arm['total']}) | Contamination@5={arm['contamination_at_5']:.2%}"
                 )
             print(f"Exact McNemar p (C vs D): {report['mcnemar_p_c_vs_d']}")
+        return 0
+    if args.command == "extract-scenarios":
+        count = write_scenarios_file(
+            args.repo,
+            args.out,
+            max_commits=args.max_commits,
+            max_scenarios=args.max_scenarios,
+        )
+        print(f"Extracted {count} scenario(s) to {args.out}")
+        return 0
+    if args.command == "review":
+        verdict = review_workspace(
+            args.repo,
+            args.store,
+            LocalCapsuleBackend(args.store),
+            staged=args.staged,
+            cited_ids=args.cite,
+            use_llm=not args.no_llm,
+        )
+        if args.json:
+            print(json.dumps(verdict.to_dict(), indent=2))
+        else:
+            print(f"[{verdict.action}] ({verdict.model_used}) {verdict.summary}")
+        return 0 if verdict.action == "APPROVE" else 1
+    if args.command == "health":
+        store = CapsuleStore.load(args.store)
+        summary = compute_memory_health(args.repo, store.capsules)
+        if args.json:
+            print(json.dumps(summary.to_dict(), indent=2))
+        else:
+            print(
+                f"total={summary.total} current={summary.current} invalid={summary.invalid} "
+                f"coverage={summary.assertion_coverage_pct}% stale_rate={summary.stale_rate_pct}%"
+            )
         return 0
     return 2
 

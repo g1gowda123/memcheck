@@ -1,0 +1,132 @@
+"""Tests for lifecycle, git scenario extraction, and PR reviewer."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from memcheck.bench import load_scenarios, run_benchmark
+from memcheck.cli import main as cli_main
+from memcheck.extract_scenarios import extract_git_scenarios
+from memcheck.lifecycle import (
+    compute_memory_health,
+    propose_capsule,
+    ratify_capsule,
+    supersede_capsule,
+)
+from memcheck.meko_client import LocalCapsuleBackend
+from memcheck.models import Assertion, CapsuleStore, TrustTier
+from memcheck.reviewer import review_workspace
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+
+def test_lifecycle_propose_ratify_supersede_and_health(tmp_path: Path) -> None:
+    (tmp_path / "api.py").write_text("def v1(): pass\n", encoding="utf-8")
+    store = CapsuleStore()
+
+    bad = propose_capsule(
+        tmp_path,
+        "bad-cap",
+        "Use nonexistent()",
+        "agent-a",
+        assertion=Assertion("symbol_exists", "api.py", {"symbol": "nonexistent"}),
+    )
+    store.capsules.append(bad)
+    with pytest.raises(ValueError, match="Cannot ratify"):
+        ratify_capsule(tmp_path, store, "bad-cap")
+
+    good = propose_capsule(
+        tmp_path,
+        "good-cap",
+        "Use v1()",
+        "agent-a",
+        assertion=Assertion("symbol_exists", "api.py", {"symbol": "v1"}),
+    )
+    store.capsules.append(good)
+    ratified = ratify_capsule(tmp_path, store, "good-cap")
+    assert ratified.trust_tier == TrustTier.RATIFIED
+
+    # Refactor api.py: v1 -> v2, then supersede good-cap
+    (tmp_path / "api.py").write_text("def v2(): pass\n", encoding="utf-8")
+    replacement = supersede_capsule(
+        tmp_path,
+        store,
+        old_id="good-cap",
+        new_id="v2-cap",
+        new_claim="Use v2()",
+        author="agent-b",
+        new_assertion=Assertion("symbol_exists", "api.py", {"symbol": "v2"}),
+    )
+    assert replacement.supersedes == "good-cap"
+    assert replacement.trust_tier == TrustTier.RATIFIED
+
+    health = compute_memory_health(tmp_path, store.capsules)
+    assert health.total == 3
+    assert health.current == 1
+    assert health.invalid == 2
+
+
+def test_extract_git_scenarios_and_benchmark(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", str(tmp_path)], check=True, capture_output=True)
+    _git(tmp_path, "config", "user.email", "test@example.com")
+    _git(tmp_path, "config", "user.name", "Test")
+
+    (tmp_path / "legacy.py").write_text("def old_entry(): pass\n", encoding="utf-8")
+    (tmp_path / "core.py").write_text("def legacy_fn(): pass\n", encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-m", "initial")
+
+    # Commit 2: delete legacy.py and replace legacy_fn -> modern_fn in core.py
+    (tmp_path / "legacy.py").unlink()
+    (tmp_path / "core.py").write_text("def modern_fn(): pass\n", encoding="utf-8")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-m", "refactor legacy")
+
+    extracted = extract_git_scenarios(tmp_path)
+    assert len(extracted) == 2
+
+    sc_path = tmp_path / "scenarios.json"
+    sc_path.write_text(json.dumps({"scenarios": extracted}), encoding="utf-8")
+    report = run_benchmark(tmp_path, load_scenarios(sc_path))
+    arms = {a["arm"]: a for a in report["arms"]}
+    assert arms["C_meko_prose"]["compliance_rate"] == 0.0
+    assert arms["D_memcheck"]["compliance_rate"] == 1.0
+
+
+def test_reviewer_offline_fallback_and_cli(tmp_path: Path, capsys) -> None:
+    subprocess.run(["git", "init", str(tmp_path)], check=True, capture_output=True)
+    (tmp_path / "app.py").write_text("def ok(): pass\n", encoding="utf-8")
+    store_path = tmp_path / "capsules.json"
+    store = CapsuleStore(
+        [
+            propose_capsule(
+                tmp_path,
+                "live",
+                "Keep ok() in app.py",
+                "agent-a",
+                assertion=Assertion("symbol_exists", "app.py", {"symbol": "ok"}),
+            )
+        ]
+    )
+    ratify_capsule(tmp_path, store, "live")
+    store.save(store_path)
+
+    verdict = review_workspace(
+        tmp_path,
+        store_path,
+        LocalCapsuleBackend(store_path),
+        use_llm=False,
+    )
+    assert verdict.action == "APPROVE"
+    assert verdict.model_used == "deterministic-fallback"
+
+    code = cli_main(["health", str(tmp_path), "--store", str(store_path), "--json"])
+    assert code == 0
+    health_out = json.loads(capsys.readouterr().out)
+    assert health_out["current"] == 1
