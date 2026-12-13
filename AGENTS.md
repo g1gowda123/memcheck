@@ -18,6 +18,7 @@ Minimal, high-signal instructions for coding agents (**OpenCode**, **Antigravity
 - `memcheck/server.py` — stdlib HTTP server + `memcheck/static/index.html`
 
 ## Invariants
+- Sequential handoff only: one agent works on this repo at a time; run `audit`/`gate` at session boundaries.
 - Keep core package zero-dependency (Python 3.11+ stdlib only); `psycopg` is optional for YugabyteDB/Postgres.
 - Never let `RepoOracle` resolve paths outside `repo_root`.
 - Every PR/commit must pass `python3 -m pytest -q` before handoff.

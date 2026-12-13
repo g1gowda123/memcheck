@@ -1,6 +1,6 @@
 # OpenCode + Antigravity + Strata Setup
 
-This project is designed for multi-agent development using **OpenCode (free tier)**, **Antigravity (`agy`)**, and local **Qwen 4 35B via Strata**, sharing one **Meko** datapack.
+This project uses **sequential session handoff**: **one agent works on the repo at a time** (**Antigravity (`agy`)**, **OpenCode (free tier)**, or local **Qwen 4 35B via Strata**), sharing one **Meko** datapack across sessions.
 
 ## 1. Connect Meko MCP (Shared Memory)
 Point both OpenCode and Antigravity at the same Meko MCP server (local Apache-2.0 Meko on `http://127.0.0.1:7777/mcp` for iteration, or Meko Cloud `https://mcp.mekodata.ai/mcp` for the hosted demo).

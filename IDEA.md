@@ -48,10 +48,10 @@ A lightweight, zero-framework web UI (`memcheck serve`, deployable as a live lin
 2. Watch Meko capsules flip from `CURRENT` → `STALE` with exact git/AST proof,
 3. Trigger a live **OpenCode / Qwen 4 35B PR Review** and inspect the trace-backed decision receipt and 4-arm comparison chart.
 
-### C. Cross-Agent ADLC Workflow (2+ Agents)
-- **Agent 1 (Antigravity / `agy`):** Designs/documents an ADR and stores the capsule in Meko.
-- **Agent 2 (OpenCode):** Picks up a feature task cold from the same Meko datapack, implements code, and runs `memcheck gate`.
-- **Agent 3 (Local Qwen 4 35B PR Reviewer via Strata):** Reviews the diff against Meko memories + MemCheck assertion verdicts and emits a trace receipt.
+### C. Cross-Agent Sequential ADLC Workflow (One Agent at a Time)
+- **Session 1 (Antigravity / `agy`):** Designs/documents an ADR and stores the capsule in Meko.
+- **Session 2 (OpenCode, sequential handoff):** Picks up the next task cold from the same Meko datapack, implements code, and runs `memcheck gate`.
+- **Session 3 (Local Qwen 4 35B PR Reviewer via Strata):** Reviews the diff against Meko memories + MemCheck assertion verdicts and emits a trace receipt.
 
 ---
 
